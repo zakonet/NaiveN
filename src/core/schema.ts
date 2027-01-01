@@ -104,6 +104,36 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
 }
 
+/**
+ * Only dense, undecorated arrays survive a JSON round trip unchanged:
+ * holes persist as `null`, and extra own properties — enumerable,
+ * non-enumerable, or symbol-keyed alike — are dropped outright, so the
+ * reloaded page would silently differ from the one on the canvas (or
+ * fail validation entirely, for `children`). `every`/`map` skip holes,
+ * so density must be checked per index; a hole masked by an extra
+ * property keeps the enumerable key count equal to the length.
+ */
+function isDensePlainArray(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) {
+    return false
+  }
+  if (
+    Object.getOwnPropertySymbols(value).length > 0 ||
+    // Own names are the indices plus `length`; anything beyond that is
+    // an extra property JSON.stringify would drop.
+    Object.getOwnPropertyNames(value).length !== value.length + 1 ||
+    Object.keys(value).length !== value.length
+  ) {
+    return false
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index)) {
+      return false
+    }
+  }
+  return true
+}
+
 /*
  * Nesting caps for validation. Real pages nest a handful of levels
  * (layout > card > space > button) and prop values are shallow, so 100
@@ -147,18 +177,13 @@ function isSchemaValueWithin(
     if (ancestors.has(value)) {
       return false
     }
-    // Holes and extra own properties do not survive a JSON round trip:
-    // `[,,]` persists as `[null,null]` and `list.label = 'x'` is
-    // dropped outright, so the reloaded page would silently differ
-    // from the one on the canvas. (`every` skips holes, so it cannot
-    // be used to detect them.) Only dense, plain arrays qualify.
-    if (Object.keys(value).length !== value.length) {
+    if (!isDensePlainArray(value)) {
       return false
     }
     ancestors.add(value)
     let valid = true
     for (let index = 0; index < value.length; index += 1) {
-      if (!Object.hasOwn(value, index) || !isSchemaValueWithin(value[index], depth + 1, ancestors)) {
+      if (!isSchemaValueWithin(value[index], depth + 1, ancestors)) {
         valid = false
         break
       }
@@ -281,7 +306,7 @@ function isSchemaNode(
     ) &&
     isSchemaStyle(value.style) &&
     isSchemaEvents(value.events) &&
-    Array.isArray(value.children) &&
+    isDensePlainArray(value.children) &&
     value.children.every((child) => isSchemaNode(child, seenIds, depth + 1))
   )
 }
@@ -293,7 +318,7 @@ export function isPageSchema(value: unknown): value is PageSchema {
     value.version !== 1 ||
     !isNonEmptyString(value.id) ||
     typeof value.name !== 'string' ||
-    !Array.isArray(value.children)
+    !isDensePlainArray(value.children)
   ) {
     return false
   }

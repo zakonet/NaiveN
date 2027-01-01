@@ -187,6 +187,16 @@ describe('schema helpers', () => {
     Object.assign(masked, { label: 'x' })
     expect(isSchemaValue(masked)).toBe(false)
 
+    // Extra array properties vanish in JSON.stringify even when they
+    // are symbol-keyed or non-enumerable, so the enumerable key count
+    // alone cannot detect them.
+    const symbolDecorated: unknown[] = [1, 2]
+    Object.assign(symbolDecorated, { [Symbol('label')]: 'x' })
+    expect(isSchemaValue(symbolDecorated)).toBe(false)
+    const hiddenDecorated: unknown[] = [1, 2]
+    Object.defineProperty(hiddenDecorated, 'label', { value: 'x', enumerable: false })
+    expect(isSchemaValue(hiddenDecorated)).toBe(false)
+
     // Symbol-keyed and non-enumerable entries vanish in JSON.stringify.
     expect(isSchemaValue({ [Symbol('label')]: 'x', value: 1 })).toBe(false)
     const hidden: Record<string, unknown> = { value: 1 }
@@ -196,6 +206,38 @@ describe('schema helpers', () => {
     // Dense arrays and plain records still pass.
     expect(isSchemaValue([1, [2, null], { label: 'A' }])).toBe(true)
     expect(isSchemaValue([])).toBe(true)
+  })
+
+  it('rejects sparse or decorated children arrays', () => {
+    // `every` skips holes, so a sparse children array used to pass
+    // validation, persist as `[null]`, and then fail validation on
+    // reload — losing the whole page. Decorated children likewise
+    // lose their extra properties on persist.
+    const base = { version: 1, id: 'page-1', name: 'Home' }
+    const leaf = { id: 'text-1', type: 'text', value: 'Hi' }
+
+    expect(isPageSchema({ ...base, children: [leaf, ,] })).toBe(false)
+    expect(
+      isPageSchema({
+        ...base,
+        children: [{ id: 'card-1', type: 'NCard', props: {}, children: [,] }],
+      }),
+    ).toBe(false)
+
+    const decorated: unknown[] = [leaf]
+    Object.assign(decorated, { label: 'x' })
+    expect(isPageSchema({ ...base, children: decorated })).toBe(false)
+    const symbolDecorated: unknown[] = [leaf]
+    Object.assign(symbolDecorated, { [Symbol('label')]: 'x' })
+    expect(isPageSchema({ ...base, children: symbolDecorated })).toBe(false)
+
+    // Dense children at both levels still pass.
+    expect(
+      isPageSchema({
+        ...base,
+        children: [{ id: 'card-1', type: 'NCard', props: {}, children: [leaf] }],
+      }),
+    ).toBe(true)
   })
 
   it('rejects __proto__ keys in props, nested values, and styles', () => {
